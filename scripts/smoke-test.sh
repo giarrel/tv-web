@@ -18,6 +18,8 @@ done
 
 (yes || true) | sdkmanager --install emulator platform-tools "$IMAGE" > /dev/null
 echo no | avdmanager create avd --force -n tv -k "$IMAGE" -d tv_1080p
+# Erzeugt den adb-Schlüssel, bevor der Emulator ihn einliest.
+adb start-server
 emulator -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 \
     > build/smoke/emulator.log 2>&1 &
 python3 -m http.server 8000 --directory smoke > /dev/null 2>&1 &
