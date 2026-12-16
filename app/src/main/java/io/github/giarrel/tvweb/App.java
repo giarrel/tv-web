@@ -16,6 +16,9 @@ public class App extends Application {
             runtime = GeckoRuntime.create(c.getApplicationContext(), new GeckoRuntimeSettings.Builder()
                     .remoteDebuggingEnabled(BuildConfig.DEBUG)
                     .globalPrivacyControlEnabled(true)
+                    // Websites aus dem Internet sollen keine Geräte im Heimnetz ansprechen.
+                    .setLnaEnabled(true)
+                    .setLnaBlocking(true)
                     .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_DARK)
                     .contentBlocking(new ContentBlocking.Settings.Builder()
                             .enhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.DEFAULT)
@@ -25,6 +28,8 @@ public class App extends Application {
                             .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
                             .build())
                     .build());
+            // Die Engine lässt sich nicht neu starten, der Prozess schon.
+            runtime.setDelegate(() -> System.exit(0));
         }
         return runtime;
     }

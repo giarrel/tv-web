@@ -21,7 +21,10 @@ final class Config {
     boolean guard() { return prefs.getBoolean("guard", true); }
 
     void save(String url, boolean desktop, boolean guard) {
-        prefs.edit().putString("url", url).putBoolean("desktop", desktop).putBoolean("guard", guard).apply();
+        SharedPreferences.Editor e = prefs.edit();
+        // Dauerhafte Freigaben gelten nur für die Website, für die sie erteilt wurden.
+        if (!url.equals(url())) e.remove("allowed");
+        e.putString("url", url).putBoolean("desktop", desktop).putBoolean("guard", guard).apply();
     }
 
     Set<String> allowedSites() { return new HashSet<>(prefs.getStringSet("allowed", Set.of())); }

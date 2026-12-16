@@ -51,7 +51,6 @@ final class CursorView extends View implements Choreographer.FrameCallback {
             case KeyEvent.KEYCODE_DPAD_UP: up = pressed; break;
             case KeyEvent.KEYCODE_DPAD_DOWN: down = pressed; break;
             case KeyEvent.KEYCODE_DPAD_CENTER:
-            case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_BUTTON_A:
                 show();
                 if (pressed && e.getRepeatCount() == 0) touch(MotionEvent.ACTION_DOWN);
@@ -98,6 +97,7 @@ final class CursorView extends View implements Choreographer.FrameCallback {
     }
 
     private void show() {
+        if (getWidth() == 0) return;
         if (x < 0) {
             x = getWidth() / 2f;
             y = getHeight() / 2f;

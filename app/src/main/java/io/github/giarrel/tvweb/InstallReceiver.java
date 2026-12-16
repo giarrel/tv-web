@@ -14,7 +14,7 @@ public class InstallReceiver extends BroadcastReceiver {
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-            if (confirm != null) context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if (confirm != null) Updater.confirm(context, confirm);
         } else if (status != PackageInstaller.STATUS_SUCCESS
                 && status != PackageInstaller.STATUS_FAILURE_ABORTED) {
             Log.w(MainActivity.TAG, "install: " + intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));

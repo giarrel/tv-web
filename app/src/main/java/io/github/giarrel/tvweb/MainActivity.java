@@ -5,10 +5,12 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -23,6 +25,7 @@ import org.mozilla.geckoview.MediaSession;
 import org.mozilla.geckoview.WebRequestError;
 
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 
 /** Zeigt die eingestellte Website im Vollbild. */
@@ -38,11 +41,17 @@ public class MainActivity extends Activity {
     private GeckoSession session;
     private Blocker blocker;
     private Updater updater;
+    private Prompts prompts;
     private MediaSession media;
     private long mediaFeatures;
 
     private String home;
-    private boolean blockerReady, canGoBack, fullscreen, playing, landing, backLongPressed;
+    private boolean started, blockerReady, canGoBack, fullscreen, playing, landing, backPressed;
+    private long lastCrash;
+    private final Runnable backHeld = () -> {
+        backPressed = false;
+        showMenu();
+    };
     private AlertDialog dialog;
     /** Wird nach der Rückkehr aus den Einstellungen ausgeführt. */
     private Runnable onReturn;
@@ -84,6 +93,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        started = true;
         session.setActive(true);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
@@ -91,19 +101,33 @@ public class MainActivity extends Activity {
         onReturn = null;
         if (next != null) next.run();
         else if (blockerReady) openHomeIfChanged();
+        updater.onStart();
+        if (blockerReady) updater.checkDaily();
     }
 
     @Override
     protected void onStop() {
         super.onStop();
-        cursor.release();
+        started = false;
+        updater.onStop();
         if (media != null && playing) media.pause();
         session.setActive(false);
+    }
+
+    /** Auch Dialoge und die Bildschirmtastatur fangen das Loslassen einer Taste ab. */
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) return;
+        cursor.release();
+        cancelBack();
     }
 
     @Override
     protected void onDestroy() {
         if (dialog != null) dialog.dismiss();
+        prompts.close();
+        updater.close();
         view.releaseSession();
         session.close();
         super.onDestroy();
@@ -165,11 +189,13 @@ public class MainActivity extends Activity {
         session = new GeckoSession(new GeckoSessionSettings.Builder()
                 .userAgentMode(userAgentMode())
                 .suspendMediaWhenInactive(true)
+                .useTrackingProtection(true)
                 .build());
         session.setNavigationDelegate(new Navigation());
         session.setContentDelegate(new Content());
         session.setPermissionDelegate(new Permissions());
-        session.setPromptDelegate(new Prompts(this));
+        prompts = new Prompts(this);
+        session.setPromptDelegate(prompts);
         session.setMediaSessionDelegate(new Media());
         session.setProgressDelegate(new GeckoSession.ProgressDelegate() {
             @Override
@@ -188,14 +214,19 @@ public class MainActivity extends Activity {
         @Override
         public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s, LoadRequest r) {
             String scheme = Uri.parse(r.uri).getScheme();
-            if (scheme == null || !WEB_SCHEMES.contains(scheme)) return GeckoResult.deny();
+            scheme = scheme == null ? "" : scheme.toLowerCase(Locale.ROOT);
+            if (!WEB_SCHEMES.contains(scheme)) return GeckoResult.deny();
 
-            String site = scheme.startsWith("http") ? Domains.site(r.uri) : null;
-            boolean known = site == null || allowed.contains(site) || config.allowedSites().contains(site);
+            boolean web = scheme.startsWith("http");
+            String site = web ? Domains.site(r.uri) : null;
+            if (web && site == null) return GeckoResult.deny();
+            boolean known = !web || allowed.contains(site) || config.allowedSites().contains(site);
 
             if (r.target == TARGET_WINDOW_NEW) {
                 // Es gibt nur ein Fenster: eigene Links dort öffnen, alles andere ist ein Pop-up.
-                if (site != null && known) session.loadUri(r.uri);
+                boolean open = web ? known || (!config.guard() && r.hasUserGesture)
+                        : scheme.equals("moz-extension");
+                if (open) session.loadUri(r.uri);
                 else toast(R.string.popup_blocked);
                 return GeckoResult.deny();
             }
@@ -216,13 +247,15 @@ public class MainActivity extends Activity {
         public GeckoResult<String> onLoadError(
                 GeckoSession s, String uri, WebRequestError error) {
             Log.w(TAG, "load error " + error.category + "/" + error.code);
-            showError(R.string.load_failed, MainActivity.this::openHome);
+            showError(R.string.load_failed, () -> {
+                if (uri == null || landing) openHome(); else session.loadUri(uri);
+            });
             return null;
         }
     }
 
     private GeckoResult<AllowOrDeny> askToLeave(String site) {
-        if (dialog != null && dialog.isShowing()) return GeckoResult.deny();
+        if (isFinishing() || isDestroyed() || (dialog != null && dialog.isShowing())) return GeckoResult.deny();
         GeckoResult<AllowOrDeny> result = new GeckoResult<>();
         boolean[] allow = {false};
         dialog = new AlertDialog.Builder(this)
@@ -258,12 +291,25 @@ public class MainActivity extends Activity {
         public void onKill(GeckoSession s) { recover(); }
 
         private void recover() {
+            if (isDestroyed()) return;
             Log.w(TAG, "content process gone, reopening");
             media = null;
+            mediaFeatures = 0;
             setPlaying(false);
             fullscreen = canGoBack = false;
+            // Neu verbinden, sonst bekommt die Sitzung keine Zeichenfläche und bleibt schwarz.
+            view.releaseSession();
             session.open(App.runtime(MainActivity.this));
-            openHome();
+            view.setSession(session);
+            session.setActive(started);
+
+            long now = SystemClock.elapsedRealtime();
+            boolean again = lastCrash != 0 && now - lastCrash < 15000;
+            lastCrash = now;
+            home = null;
+            if (!started || !blockerReady) return; // onStart oder startBlocker öffnet die Seite.
+            if (again) showError(R.string.load_failed, MainActivity.this::openHome);
+            else openHome();
         }
     }
 
@@ -322,12 +368,12 @@ public class MainActivity extends Activity {
         switch (e.getKeyCode()) {
             case KeyEvent.KEYCODE_BACK:
             case KeyEvent.KEYCODE_BUTTON_B:
-                if (pressed && e.getRepeatCount() == 0) backLongPressed = false;
-                if (pressed && e.isLongPress()) {
-                    backLongPressed = true;
-                    showMenu();
-                } else if (!pressed && !backLongPressed && !e.isCanceled()) {
-                    back();
+                if (pressed && e.getRepeatCount() == 0) {
+                    backPressed = true;
+                    view.postDelayed(backHeld, ViewConfiguration.getLongPressTimeout());
+                } else if (!pressed && backPressed) {
+                    cancelBack();
+                    if (!e.isCanceled()) back();
                 }
                 return true;
             case KeyEvent.KEYCODE_MENU:
@@ -338,7 +384,9 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_MEDIA_PAUSE:
                 if (media == null) break;
                 if (pressed && e.getRepeatCount() == 0) {
-                    if (playing) media.pause(); else media.play();
+                    boolean play = e.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY
+                            || (e.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && !playing);
+                    if (play) media.play(); else media.pause();
                 }
                 return true;
             case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
@@ -365,6 +413,11 @@ public class MainActivity extends Activity {
         return true;
     }
 
+    private void cancelBack() {
+        backPressed = false;
+        view.removeCallbacks(backHeld);
+    }
+
     private void back() {
         if (fullscreen) session.exitFullScreen();
         else if (canGoBack) session.goBack();
@@ -372,8 +425,11 @@ public class MainActivity extends Activity {
     }
 
     private void showMenu() {
-        if (dialog != null && dialog.isShowing()) return;
-        cursor.release();
+        if (isFinishing() || (dialog != null && dialog.isShowing())) return;
+        if (!blockerReady) {
+            finish(); // Vorher gibt es nichts zu bedienen, und ohne Blocker lädt keine Seite.
+            return;
+        }
         CharSequence[] items = {
                 getText(R.string.menu_home), getText(R.string.menu_reload), getText(R.string.menu_blocker),
                 getText(R.string.settings), getText(R.string.menu_update), getText(R.string.menu_exit)};
@@ -382,20 +438,22 @@ public class MainActivity extends Activity {
                 case 0: openHome(); break;
                 case 1: session.reload(); break;
                 case 2:
-                    if (blocker.optionsPage() != null) session.loadUri(blocker.optionsPage());
+                    String page = blocker.optionsPage();
+                    if (page != null && !page.isEmpty()) session.loadUri(page);
                     break;
                 case 3: startActivity(new Intent(this, SetupActivity.class)); break;
                 case 4: updater.checkNow(); break;
                 default: finish();
             }
         }).show();
+        Log.i(TAG, "menu open");
     }
 
     private void showError(int message, Runnable retry) {
-        if (dialog != null && dialog.isShowing()) return;
+        if (isFinishing() || isDestroyed() || (dialog != null && dialog.isShowing())) return;
         dialog = new AlertDialog.Builder(this)
                 .setMessage(message)
-                .setCancelable(false)
+                .setCancelable(canGoBack)
                 .setPositiveButton(R.string.retry, (d, w) -> retry.run())
                 .setNeutralButton(R.string.settings, (d, w) -> {
                     onReturn = retry;

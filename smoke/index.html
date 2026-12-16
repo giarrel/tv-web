@@ -28,6 +28,9 @@
   // Je Adresse: 1 = durchgekommen, 0 = geblockt. Die erste ist eine normale Seite.
   Promise.all([reach('https://example.com/'), google(), ...ads.map(reach)])
     .then(([control, ...hits]) => show(`control=${control} ads=${hits.join('')}`))
-  b.onclick = () => show(`click popup=${window.open('https://example.org/') ? 'open' : 'blocked'}`)
+  b.onclick = () => {
+    history.pushState(null, '', '#weiter')
+    show(`click popup=${window.open('https://example.org/') ? 'open' : 'blocked'}`)
+  }
 </script>
 </html>

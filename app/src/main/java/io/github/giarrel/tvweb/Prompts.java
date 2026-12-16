@@ -11,21 +11,45 @@ import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoSession;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Supplier;
 
 /** Dialoge, die eine Website öffnet: Hinweise, Eingaben, Auswahllisten und Anmeldung. */
 final class Prompts implements GeckoSession.PromptDelegate {
     private final Activity activity;
+    private final Set<AlertDialog> open = new HashSet<>();
 
     Prompts(Activity activity) { this.activity = activity; }
 
     /** Schließt der Nutzer den Dialog ohne Auswahl, gilt die Abfrage als abgebrochen. */
     private GeckoResult<PromptResponse> show(
             AlertDialog.Builder builder, BasePrompt prompt, GeckoResult<PromptResponse> result) {
-        builder.setOnDismissListener(d -> {
-            if (!prompt.isComplete()) result.complete(prompt.dismiss());
-        }).show();
+        if (activity.isFinishing() || activity.isDestroyed()) return GeckoResult.fromValue(prompt.dismiss());
+        AlertDialog dialog = builder.create();
+        dialog.setOnDismissListener(d -> {
+            open.remove(dialog);
+            complete(prompt, result, prompt::dismiss);
+        });
+        // Die Website kann ihre Abfrage selbst zurückziehen, etwa beim Seitenwechsel.
+        prompt.setDelegate(new PromptInstanceDelegate() {
+            @Override
+            public void onPromptDismiss(BasePrompt p) { dialog.dismiss(); }
+        });
+        open.add(dialog);
+        dialog.show();
         return result;
+    }
+
+    /** Eine Abfrage darf nur einmal beantwortet werden, auch bei doppeltem Tastendruck. */
+    private static void complete(
+            BasePrompt prompt, GeckoResult<PromptResponse> result, Supplier<PromptResponse> answer) {
+        if (!prompt.isComplete()) result.complete(answer.get());
+    }
+
+    void close() {
+        for (AlertDialog d : new ArrayList<>(open)) d.dismiss();
     }
 
     private AlertDialog.Builder dialog(String title, String message) {
@@ -42,9 +66,9 @@ final class Prompts implements GeckoSession.PromptDelegate {
         GeckoResult<PromptResponse> result = new GeckoResult<>();
         return show(dialog(p.title, p.message)
                 .setPositiveButton(R.string.ok,
-                        (d, w) -> result.complete(p.confirm(ButtonPrompt.Type.POSITIVE)))
+                        (d, w) -> complete(p, result, () -> p.confirm(ButtonPrompt.Type.POSITIVE)))
                 .setNegativeButton(R.string.cancel,
-                        (d, w) -> result.complete(p.confirm(ButtonPrompt.Type.NEGATIVE))), p, result);
+                        (d, w) -> complete(p, result, () -> p.confirm(ButtonPrompt.Type.NEGATIVE))), p, result);
     }
 
     @Override
@@ -55,7 +79,7 @@ final class Prompts implements GeckoSession.PromptDelegate {
         input.setText(p.defaultValue);
         return show(dialog(p.title, p.message).setView(input)
                 .setPositiveButton(R.string.ok,
-                        (d, w) -> result.complete(p.confirm(input.getText().toString())))
+                        (d, w) -> complete(p, result, () -> p.confirm(input.getText().toString())))
                 .setNegativeButton(R.string.cancel, null), p, result);
     }
 
@@ -76,7 +100,8 @@ final class Prompts implements GeckoSession.PromptDelegate {
         return show(dialog(p.title, p.message).setView(form)
                 .setPositiveButton(R.string.ok, (d, w) -> {
                     String pass = password.getText().toString();
-                    result.complete(onlyPassword ? p.confirm(pass) : p.confirm(user.getText().toString(), pass));
+                    complete(p, result, () -> onlyPassword
+                            ? p.confirm(pass) : p.confirm(user.getText().toString(), pass));
                 })
                 .setNegativeButton(R.string.cancel, null), p, result);
     }
@@ -100,11 +125,11 @@ final class Prompts implements GeckoSession.PromptDelegate {
                     .setPositiveButton(R.string.ok, (d, w) -> {
                         List<String> ids = new ArrayList<>();
                         for (int i = 0; i < checked.length; i++) if (checked[i]) ids.add(choices.get(i).id);
-                        result.complete(p.confirm(ids.toArray(new String[0])));
+                        complete(p, result, () -> p.confirm(ids.toArray(new String[0])));
                     });
         } else {
             b.setSingleChoiceItems(labels, selected, (d, i) -> {
-                if (!p.isComplete()) result.complete(p.confirm(choices.get(i).id));
+                complete(p, result, () -> p.confirm(choices.get(i).id));
                 d.dismiss();
             });
         }
@@ -113,8 +138,9 @@ final class Prompts implements GeckoSession.PromptDelegate {
 
     private static void flatten(ChoicePrompt.Choice[] from, List<ChoicePrompt.Choice> to) {
         for (ChoicePrompt.Choice c : from) {
+            if (c.separator || c.disabled) continue;
             if (c.items != null) flatten(c.items, to);
-            else if (!c.separator && !c.disabled) to.add(c);
+            else to.add(c);
         }
     }
 

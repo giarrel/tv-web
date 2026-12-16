@@ -3,6 +3,7 @@ package io.github.giarrel.tvweb;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.net.Uri;
@@ -24,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Holt neue Versionen aus den GitHub-Releases. Android installiert sie nur, wenn sie mit
@@ -34,12 +36,37 @@ final class Updater {
             "https://api.github.com/repos/" + BuildConfig.UPDATE_REPO + "/releases/latest";
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
 
+    private static final AtomicBoolean busy = new AtomicBoolean();
+    private static boolean visible;
+    /** Installationsabfrage, die im Hintergrund nicht erscheinen durfte. */
+    private static Intent pending;
+
     private final Activity activity;
     private final Config config;
+    private AlertDialog dialog;
 
     Updater(Activity activity, Config config) {
         this.activity = activity;
         this.config = config;
+    }
+
+    void onStart() {
+        visible = true;
+        Intent next = pending;
+        pending = null;
+        if (next != null) activity.startActivity(next);
+    }
+
+    void onStop() { visible = false; }
+
+    void close() {
+        if (dialog != null) dialog.dismiss();
+    }
+
+    /** Android zeigt die Abfrage nur, solange die App sichtbar ist. Sonst beim nächsten Öffnen. */
+    static void confirm(Context context, Intent intent) {
+        if (visible) context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        else pending = intent;
     }
 
     void checkDaily() {
@@ -49,6 +76,7 @@ final class Updater {
     void checkNow() { check(true); }
 
     private void check(boolean manual) {
+        if (!busy.compareAndSet(false, true)) return;
         IO.execute(() -> {
             try {
                 JSONObject release = new JSONObject(read(LATEST));
@@ -60,6 +88,8 @@ final class Updater {
             } catch (Exception e) {
                 Log.w(MainActivity.TAG, "update check failed", e);
                 if (manual) ui(() -> toast(R.string.update_failed));
+            } finally {
+                busy.set(false);
             }
         });
     }
@@ -73,7 +103,8 @@ final class Updater {
     }
 
     private void offer(String apk) {
-        new AlertDialog.Builder(activity)
+        if (dialog != null && dialog.isShowing()) return;
+        dialog = new AlertDialog.Builder(activity)
                 .setMessage(R.string.update_available)
                 .setPositiveButton(R.string.update_install, (d, w) -> install(apk))
                 .setNegativeButton(R.string.update_later, (d, w) -> snooze(7))
@@ -92,6 +123,7 @@ final class Updater {
             }
             return;
         }
+        if (!busy.compareAndSet(false, true)) return;
         toast(R.string.update_loading);
         IO.execute(() -> {
             try {
@@ -99,6 +131,8 @@ final class Updater {
             } catch (Exception e) {
                 Log.w(MainActivity.TAG, "update failed", e);
                 ui(() -> toast(R.string.update_failed));
+            } finally {
+                busy.set(false);
             }
         });
     }
@@ -117,7 +151,7 @@ final class Updater {
                     copy(in, out);
                     s.fsync(out);
                 }
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
                 s.abandon();
                 throw e;
             }
@@ -156,7 +190,7 @@ final class Updater {
 
     private void ui(Runnable r) {
         activity.runOnUiThread(() -> {
-            if (!activity.isFinishing()) r.run();
+            if (!activity.isFinishing() && !activity.isDestroyed()) r.run();
         });
     }
 

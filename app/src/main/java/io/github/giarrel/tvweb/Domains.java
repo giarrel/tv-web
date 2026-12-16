@@ -1,6 +1,6 @@
 package io.github.giarrel.tvweb;
 
-import java.net.URI;
+import java.net.IDN;
 import java.util.Locale;
 import java.util.Set;
 
@@ -16,19 +16,25 @@ final class Domains {
     static String normalize(String input) {
         String s = input == null ? "" : input.trim();
         if (s.isEmpty() || s.contains(" ")) return null;
-        if (!s.contains("://")) s = "https://" + s;
+        int scheme = s.indexOf("://");
+        s = scheme < 0 ? "https://" + s : s.substring(0, scheme).toLowerCase(Locale.ROOT) + s.substring(scheme);
         String host = host(s);
         boolean web = s.startsWith("http://") || s.startsWith("https://");
         return web && host != null && (host.contains(".") || host.equals("localhost")) ? s : null;
     }
 
+    /** Liest nur den Teil zwischen "://" und dem Pfad, damit Sonderzeichen dahinter nicht stören. */
     static String host(String url) {
+        int start = url.indexOf("://");
+        if (start < 0) return null;
+        String host = url.substring(start + 3).split("[/\\\\?#]", 2)[0];
+        host = host.substring(host.lastIndexOf('@') + 1).replaceFirst(":[0-9]*$", "").replaceFirst("\\.$", "");
         try {
-            String host = new URI(url.split("[?#]", 2)[0]).getHost();
-            return host == null ? null : host.toLowerCase(Locale.ROOT);
-        } catch (Exception e) {
+            host = IDN.toASCII(host).toLowerCase(Locale.ROOT);
+        } catch (IllegalArgumentException e) {
             return null;
         }
+        return host.isEmpty() ? null : host;
     }
 
     /** "https://www.video.beispiel.de/x" wird zu "beispiel.de". */

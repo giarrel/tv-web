@@ -29,45 +29,64 @@ final class Blocker {
         controller.setPromptDelegate(new WebExtensionController.PromptDelegate() {
             @Override
             public GeckoResult<WebExtension.PermissionPromptResponse> onInstallPromptRequest(
-                    WebExtension ext, String[] permissions,
-                    String[] origins, String[] data) {
+                    WebExtension ext, String[] permissions, String[] origins, String[] data) {
                 return GeckoResult.fromValue(
                         new WebExtension.PermissionPromptResponse(ID.equals(ext.id), false, false));
             }
 
             @Override
             public GeckoResult<AllowOrDeny> onUpdatePrompt(
-                    WebExtension ext, String[] permissions,
-                    String[] origins, String[] data) {
+                    WebExtension ext, String[] permissions, String[] origins, String[] data) {
                 return ID.equals(ext.id) ? GeckoResult.allow() : GeckoResult.deny();
             }
+        });
+        controller.setAddonManagerDelegate(new WebExtensionController.AddonManagerDelegate() {
+            @Override
+            public void onReady(WebExtension ext) {
+                // Erst ab hier ist die Adresse der Einstellungsseite bekannt.
+                if (ID.equals(ext.id)) extension = ext;
+            }
+        });
+        // Nach mehreren Abstürzen startet die Engine Erweiterungen sonst nicht mehr.
+        controller.setExtensionProcessDelegate(new WebExtensionController.ExtensionProcessDelegate() {
+            @Override
+            public void onDisabledProcessSpawning() { controller.enableExtensionProcessSpawning(); }
         });
     }
 
     /** Ruft ready erst auf, wenn der Blocker aktiv ist. Ohne Blocker wird keine Seite geladen. */
     void ensure(Runnable ready, Consumer<Throwable> failed) {
-        controller.list().accept(list -> {
-            WebExtension found = null;
-            if (list != null) for (WebExtension e : list) if (ID.equals(e.id)) found = e;
-            if (found == null) {
-                controller.install(XPI).accept(e -> {
-                    config.setTime("blockerUpdate", System.currentTimeMillis());
-                    activated(e, ready);
-                }, failed::accept);
-            } else if (!found.metaData.enabled) {
-                controller.enable(found, WebExtensionController.EnableSource.USER)
-                        .accept(e -> activated(e, ready), failed::accept);
-            } else {
-                activated(found, ready);
-                updateDaily();
+        controller.list().then(list -> {
+            if (list != null) for (WebExtension e : list) if (ID.equals(e.id)) return activate(e);
+            return install();
+        }).accept(e -> {
+            if (!active(e)) {
+                failed.accept(new IllegalStateException("blocker disabled"));
+                return;
             }
+            // onReady kann schon eine vollständigere Fassung geliefert haben.
+            if (extension == null) extension = e;
+            Log.i(MainActivity.TAG, "blocker ready " + e.metaData.version);
+            ready.run();
+            updateDaily();
         }, failed::accept);
     }
 
-    private void activated(WebExtension e, Runnable ready) {
-        extension = e;
-        Log.i(MainActivity.TAG, "blocker ready " + (e == null ? "?" : e.metaData.version));
-        ready.run();
+    private static boolean active(WebExtension e) { return e != null && e.metaData.enabled; }
+
+    private GeckoResult<WebExtension> activate(WebExtension e) {
+        if (active(e)) return GeckoResult.fromValue(e);
+        boolean byApp = (e.metaData.disabledFlags & WebExtension.DisabledFlags.APP) != 0;
+        int source = byApp ? WebExtensionController.EnableSource.APP : WebExtensionController.EnableSource.USER;
+        // Bleibt er aus, etwa weil er zu alt für die Engine ist, hilft die neueste Version.
+        return controller.enable(e, source).then(on -> active(on) ? GeckoResult.fromValue(on) : install());
+    }
+
+    private GeckoResult<WebExtension> install() {
+        return controller.install(XPI).then(e -> {
+            config.setTime("blockerUpdate", System.currentTimeMillis());
+            return GeckoResult.fromValue(e);
+        });
     }
 
     private void updateDaily() {

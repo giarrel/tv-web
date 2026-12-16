@@ -4,8 +4,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 base=https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-arm64-v8a
-version=$(curl -fsSL --retry 3 "$base/maven-metadata.xml" | grep -oE '<release>[0-9.]+' | cut -d'>' -f2)
+current=$(grep -oP '^geckoviewVersion=\K.*' gradle.properties)
+# Höchste Nummer statt "release": Dort kann auch ein Nachzügler für eine ältere Reihe stehen.
+version=$(curl -fsSL --retry 3 "$base/maven-metadata.xml" | grep -oE '<version>[0-9.]+' | cut -d'>' -f2 | sort -V | tail -n 1)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unerwartete Version: $version"; exit 1; }
+# Nie zurück auf eine ältere Engine, deren Daten wären nicht kompatibel.
+if [ "$(printf '%s\n' "$current" "$version" | sort -V | tail -n 1)" = "$current" ]; then
+    echo "Bereits aktuell: $current"
+    exit 0
+fi
 
 aar=$(mktemp)
 trap 'rm -f "$aar"' EXIT

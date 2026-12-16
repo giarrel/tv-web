@@ -13,8 +13,10 @@ mkdir -p build/smoke "$ANDROID_AVD_HOME"
 
 # Ohne Blocker müssen die Werbeadressen erreichbar sein, sonst sagt der Test nichts aus.
 for url in $(grep -oE "https://[^']+\.js" smoke/index.html); do
-    curl -sS -o /dev/null --retry 3 --max-time 20 "$url" || { echo "Testadresse nicht erreichbar: $url"; exit 1; }
+    if curl -fsSL -o /dev/null --retry 3 --max-time 20 "$url"; then reachable=$((${reachable:-0} + 1))
+    else echo "Testadresse nicht erreichbar: $url"; fi
 done
+[ "${reachable:-0}" -ge 2 ]
 
 (yes || true) | sdkmanager --install emulator platform-tools "$IMAGE" > /dev/null
 echo no | avdmanager create avd --force -n tv -k "$IMAGE" -d tv_1080p
@@ -22,14 +24,15 @@ echo no | avdmanager create avd --force -n tv -k "$IMAGE" -d tv_1080p
 adb start-server
 emulator -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 \
     > build/smoke/emulator.log 2>&1 &
+emulator_pid=$!
 python3 -m http.server 8000 --directory smoke > /dev/null 2>&1 &
+server_pid=$!
 
 finish() {
     timeout 20 adb exec-out screencap -p > build/smoke/end.png || true
     timeout 20 adb logcat -d > build/smoke/logcat.txt || true
     timeout 20 adb emu kill > /dev/null 2>&1 || true
-    kill %1 2> /dev/null || true
-    kill %2 2> /dev/null || true
+    kill "$emulator_pid" "$server_pid" 2> /dev/null || true
 }
 trap finish EXIT
 
@@ -53,7 +56,8 @@ adb shell am start -W -n "$APP/io.github.giarrel.tvweb.MainActivity"
 wait_for 'blocker ready' 180
 sleep 5
 adb exec-out screencap -p > build/smoke/setup.png
-adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*SetupActivity'
+activities=$(adb shell dumpsys activity activities)
+grep -qE 'ResumedActivity.*SetupActivity' <<< "$activities"
 
 # 2. Die Testseite lädt, Werbung nicht.
 adb shell am force-stop "$APP"
@@ -68,9 +72,20 @@ adb shell input keyevent KEYCODE_DPAD_CENTER
 wait_for 'SMOKE click popup=blocked' 20
 adb exec-out screencap -p > build/smoke/click.png
 
-# 4. Zurück auf der Startseite öffnet das Menü.
-adb shell input keyevent KEYCODE_BACK
+# 4. Zurück gedrückt halten öffnet das Menü, auch wenn es eine vorige Seite gibt.
+adb shell input keyevent --longpress KEYCODE_BACK
 sleep 2
 adb exec-out screencap -p > build/smoke/menu.png
-adb shell pidof "$APP" > /dev/null
+wait_for 'menu open' 1
+
+# 5. Stürzt der Seitenprozess ab, lädt die App die Seite neu.
+adb logcat -c
+adb shell input keyevent KEYCODE_BACK
+tabs=$(adb shell ps -A -o PID,NAME | tr -d '\r' | awk -v app="$APP:tab" 'index($2, app) == 1 { print $1 }')
+[ -n "$tabs" ]
+adb shell run-as "$APP" kill -9 $tabs
+wait_for 'content process gone' 30
+wait_for 'SMOKE control=1 ads=0000' 60
+sleep 2
+adb exec-out screencap -p > build/smoke/recovered.png
 echo "Alles in Ordnung."
