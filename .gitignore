@@ -1,0 +1,6 @@
+.toolchain/
+.signing/
+.gradle/
+build/
+local.properties
+*.apk

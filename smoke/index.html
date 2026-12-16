@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>SMOKE loading</title>
+<style>
+  body { margin: 0; height: 100vh; display: grid; place-items: center; background: #203040; color: #fff; font: 24px sans-serif }
+  button { width: 60vw; height: 60vh; font: inherit }
+</style>
+<button id="b">Testseite</button>
+<script>
+  // Wird von scripts/smoke-test.sh ausgewertet: Das Ergebnis steht im Seitentitel.
+  const reach = url => fetch(url, { mode: 'no-cors', cache: 'no-store' }).then(() => 1, () => 0)
+  const ads = [
+    'https://securepubads.g.doubleclick.net/tag/js/gpt.js',
+    'https://static.criteo.net/js/ld/ld.js',
+    'https://cdn.taboola.com/libtrc/loader.js',
+  ]
+  Promise.all([reach('https://example.com/'), ...ads.map(reach)]).then(([control, ...hit]) => {
+    const n = hit.reduce((a, b) => a + b, 0)
+    document.title = b.textContent = `SMOKE control=${control} ads=${n}`
+  })
+  b.onclick = () => {
+    const w = window.open('https://example.org/')
+    document.title = b.textContent = `SMOKE click popup=${w ? 'open' : 'blocked'}`
+  }
+</script>
+</html>

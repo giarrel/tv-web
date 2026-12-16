@@ -1,0 +1,62 @@
+# TV Web
+
+Zeigt eine Website als eigene App auf Android TV, mit uBlock Origin als Werbeblocker.
+Gebaut für die Nvidia Shield TV Pro (64 Bit).
+
+## Installieren
+
+Die neueste APK liegt unter
+`https://github.com/giarrel/tv-web/releases/latest/download/tv-web.apk`.
+
+- Auf der Shield zum Beispiel mit der App „Downloader“ öffnen, oder
+- vom PC: `adb connect <IP der Shield>` und `adb install tv-web.apk`.
+
+Beim ersten Start fragt die App nach der Website. Ändern lässt sie sich jederzeit über das Menü.
+Soll eine Adresse fest eingebaut sein, `default_url` in `app/src/main/res/values/strings.xml` setzen.
+
+## Bedienung
+
+| Taste | Wirkung |
+|---|---|
+| Steuerkreuz | Mauszeiger, am Bildschirmrand scrollt die Seite |
+| OK | Klick |
+| Zurück | Vollbild verlassen, dann eine Seite zurück, dann Menü |
+| Zurück gedrückt halten | Menü |
+| Play/Pause, Vor- und Zurückspulen | steuern das Video |
+
+## Wartung
+
+| Was | Wer kümmert sich |
+|---|---|
+| Filterlisten | uBlock Origin selbst |
+| uBlock Origin | die App, täglich aus Mozillas Add-on-Verzeichnis |
+| Browser-Engine (GeckoView) | GitHub Actions, am 3. jedes Monats |
+| Update auf der Shield | die App bietet es an, einmal bestätigen |
+
+Jede neue Version muss vorher auf einem virtuellen Android TV starten, Werbung blocken und sich
+bedienen lassen (`scripts/smoke-test.sh`). Klappt das nicht, erscheint sie nicht, GitHub schickt eine
+E-Mail, und die installierte Version läuft weiter.
+
+Von Hand auslösen: `gh workflow run release.yml`.
+
+## Entwickeln
+
+GeckoView ist die einzige Abhängigkeit der App. JDK, Gradle und Android SDK liegen auf dem
+Entwicklungs-PC unter `.toolchain/` (nicht im Repo). In Git Bash:
+
+```sh
+export JAVA_HOME="$(cygpath -w .toolchain/jdk/jdk-*)" ANDROID_HOME="$(cygpath -w "$PWD/.toolchain/sdk")"
+./gradlew testDebugUnitTest assembleRelease
+```
+
+| Datei | Aufgabe |
+|---|---|
+| `MainActivity` | Browser, Fernbedienung, Menü, Schutz vor Pop-ups und fremden Seiten |
+| `Blocker` | uBlock Origin installieren und aktualisieren |
+| `CursorView` | Mauszeiger |
+| `Prompts` | Dialoge der Website |
+| `Updater`, `InstallReceiver` | App-Updates aus den GitHub-Releases |
+| `SetupActivity`, `Config` | Einstellungen |
+
+**`.signing/` sichern:** Der Schlüssel darin signiert die App. Geht er verloren, lassen sich
+vorhandene Installationen nicht mehr aktualisieren, nur neu installieren. Er gehört nie ins Repo.

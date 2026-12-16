@@ -1,0 +1,61 @@
+plugins { id 'com.android.application' }
+
+def abi = providers.gradleProperty('abi').getOrElse('arm64-v8a')
+def gecko = providers.gradleProperty('geckoviewVersion').get()
+def code = providers.gradleProperty('appVersionCode').getOrElse('1').toInteger()
+
+// Lokal aus .signing/signing.properties, in GitHub Actions aus Umgebungsvariablen.
+def signing = new Properties()
+def signingFile = rootProject.file('.signing/signing.properties')
+if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
+def storePath = System.getenv('SIGNING_STORE') ?: rootProject.file('.signing/release.p12').path
+def storePass = System.getenv('SIGNING_PASSWORD') ?: signing.getProperty('password')
+
+android {
+    namespace = 'io.github.giarrel.tvweb'
+    compileSdk {
+        version = release(providers.gradleProperty('compileSdkMajor').get().toInteger()) {
+            minorApiLevel = providers.gradleProperty('compileSdkMinor').get().toInteger()
+        }
+    }
+    defaultConfig {
+        applicationId = 'io.github.giarrel.tvweb'
+        minSdk = 26
+        targetSdk = 34
+        versionCode = code
+        versionName = "${gecko.tokenize('.')[0]}.${code}"
+        ndk { abiFilters = [abi] as Set }
+        buildConfigField 'String', 'UPDATE_REPO', '"giarrel/tv-web"'
+    }
+    signingConfigs {
+        release {
+            if (storePass) {
+                storeFile = file(storePath)
+                storeType = 'PKCS12'
+                storePassword = storePass
+                keyAlias = 'tvweb'
+                keyPassword = storePass
+            }
+        }
+    }
+    buildTypes {
+        debug { applicationIdSuffix = '.debug' }
+        release {
+            minifyEnabled = false
+            signingConfig = storePass ? signingConfigs.release : null
+        }
+    }
+    buildFeatures { buildConfig = true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    // Kompakte APK: native Bibliotheken komprimiert ablegen.
+    packaging { jniLibs { useLegacyPackaging = true } }
+    lint { checkReleaseBuilds = false }
+}
+
+dependencies {
+    implementation "org.mozilla.geckoview:geckoview-${abi}:${gecko}"
+    testImplementation 'junit:junit:4.13.2'
+}

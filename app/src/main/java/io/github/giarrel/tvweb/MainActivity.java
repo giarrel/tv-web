@@ -1,0 +1,409 @@
+package io.github.giarrel.tvweb;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.mozilla.geckoview.AllowOrDeny;
+import org.mozilla.geckoview.GeckoResult;
+import org.mozilla.geckoview.GeckoSession;
+import org.mozilla.geckoview.GeckoSessionSettings;
+import org.mozilla.geckoview.GeckoView;
+import org.mozilla.geckoview.MediaSession;
+import org.mozilla.geckoview.WebRequestError;
+
+import java.util.HashSet;
+import java.util.Set;
+
+/** Zeigt die eingestellte Website im Vollbild. */
+public class MainActivity extends Activity {
+    static final String TAG = "TvWeb";
+    private static final Set<String> WEB_SCHEMES =
+            Set.of("http", "https", "about", "data", "blob", "javascript", "moz-extension");
+
+    private Config config;
+    private GeckoView view;
+    private CursorView cursor;
+    private TextView status;
+    private GeckoSession session;
+    private Blocker blocker;
+    private Updater updater;
+    private MediaSession media;
+    private long mediaFeatures;
+
+    private String home;
+    private boolean blockerReady, canGoBack, fullscreen, playing, landing, backLongPressed;
+    private AlertDialog dialog;
+    /** Wird nach der Rückkehr aus den Einstellungen ausgeführt. */
+    private Runnable onReturn;
+    /** Entscheidungen zu fremden Websites bis zum nächsten Öffnen der Startseite. */
+    private final Set<String> allowed = new HashSet<>(), denied = new HashSet<>();
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        config = new Config(this);
+        updater = new Updater(this, config);
+
+        FrameLayout root = new FrameLayout(this);
+        view = new GeckoView(this);
+        view.coverUntilFirstPaint(getColor(R.color.bg));
+        cursor = new CursorView(this, view);
+        status = new TextView(this);
+        status.setTextSize(20);
+        status.setTextColor(0xFFFFFFFF);
+        status.setGravity(Gravity.CENTER);
+        status.setBackgroundColor(getColor(R.color.bg));
+        status.setText(R.string.blocker_loading);
+        root.addView(view);
+        root.addView(status);
+        root.addView(cursor);
+        setContentView(root);
+
+        blocker = new Blocker(App.runtime(this).getWebExtensionController(), config);
+        openSession();
+        startBlocker();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        session.setActive(true);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
+        Runnable next = onReturn;
+        onReturn = null;
+        if (next != null) next.run();
+        else if (blockerReady) openHomeIfChanged();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        cursor.release();
+        if (media != null && playing) media.pause();
+        session.setActive(false);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (dialog != null) dialog.dismiss();
+        view.releaseSession();
+        session.close();
+        super.onDestroy();
+    }
+
+    // ---- Start ----
+
+    private void startBlocker() {
+        status.setVisibility(View.VISIBLE);
+        blocker.ensure(() -> {
+            if (isDestroyed()) return;
+            blockerReady = true;
+            status.setVisibility(View.GONE);
+            openHomeIfChanged();
+            updater.checkDaily();
+        }, error -> {
+            Log.e(TAG, "blocker failed", error);
+            if (!isDestroyed()) showError(R.string.blocker_failed, this::startBlocker);
+        });
+    }
+
+    private String configuredUrl() {
+        // Nur in Test-Builds: Adresse direkt per adb vorgeben.
+        Uri test = BuildConfig.DEBUG ? getIntent().getData() : null;
+        return test != null ? test.toString() : config.url();
+    }
+
+    private void openHomeIfChanged() {
+        String url = configuredUrl();
+        if (url == null) {
+            startActivity(new Intent(this, SetupActivity.class));
+        } else if (!url.equals(home) || session.getSettings().getUserAgentMode() != userAgentMode()) {
+            openHome();
+        }
+    }
+
+    private void openHome() {
+        home = configuredUrl();
+        if (home == null) return;
+        allowed.clear();
+        denied.clear();
+        allowed.add(Domains.site(home));
+        landing = true;
+        session.getSettings().setUserAgentMode(userAgentMode());
+        session.getSettings().setViewportMode(config.desktop()
+                ? GeckoSessionSettings.VIEWPORT_MODE_DESKTOP : GeckoSessionSettings.VIEWPORT_MODE_MOBILE);
+        session.loadUri(home);
+        view.requestFocus();
+    }
+
+    private int userAgentMode() {
+        return config.desktop()
+                ? GeckoSessionSettings.USER_AGENT_MODE_DESKTOP : GeckoSessionSettings.USER_AGENT_MODE_MOBILE;
+    }
+
+    // ---- Browser ----
+
+    private void openSession() {
+        session = new GeckoSession(new GeckoSessionSettings.Builder()
+                .userAgentMode(userAgentMode())
+                .suspendMediaWhenInactive(true)
+                .build());
+        session.setNavigationDelegate(new Navigation());
+        session.setContentDelegate(new Content());
+        session.setPermissionDelegate(new Permissions());
+        session.setPromptDelegate(new Prompts(this));
+        session.setMediaSessionDelegate(new Media());
+        session.setProgressDelegate(new GeckoSession.ProgressDelegate() {
+            @Override
+            public void onPageStop(GeckoSession s, boolean success) {
+                if (success) landing = false;
+            }
+        });
+        session.open(App.runtime(this));
+        view.setSession(session);
+    }
+
+    private final class Navigation implements GeckoSession.NavigationDelegate {
+        @Override
+        public void onCanGoBack(GeckoSession s, boolean value) { canGoBack = value; }
+
+        @Override
+        public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s, LoadRequest r) {
+            String scheme = Uri.parse(r.uri).getScheme();
+            if (scheme == null || !WEB_SCHEMES.contains(scheme)) return GeckoResult.deny();
+
+            String site = scheme.startsWith("http") ? Domains.site(r.uri) : null;
+            boolean known = site == null || allowed.contains(site) || config.allowedSites().contains(site);
+
+            if (r.target == TARGET_WINDOW_NEW) {
+                // Es gibt nur ein Fenster: eigene Links dort öffnen, alles andere ist ein Pop-up.
+                if (site != null && known) session.loadUri(r.uri);
+                else toast(R.string.popup_blocked);
+                return GeckoResult.deny();
+            }
+            if (known || !config.guard()) return GeckoResult.allow();
+            if (landing && (r.isRedirect || r.isDirectNavigation)) {
+                // Die Startseite leitet auf ihre neue Adresse um.
+                allowed.add(site);
+                return GeckoResult.allow();
+            }
+            if (denied.contains(site)) {
+                toast(R.string.leave_blocked);
+                return GeckoResult.deny();
+            }
+            return askToLeave(site);
+        }
+
+        @Override
+        public GeckoResult<String> onLoadError(
+                GeckoSession s, String uri, WebRequestError error) {
+            Log.w(TAG, "load error " + error.category + "/" + error.code);
+            showError(R.string.load_failed, MainActivity.this::openHome);
+            return null;
+        }
+    }
+
+    private GeckoResult<AllowOrDeny> askToLeave(String site) {
+        if (dialog != null && dialog.isShowing()) return GeckoResult.deny();
+        GeckoResult<AllowOrDeny> result = new GeckoResult<>();
+        boolean[] allow = {false};
+        dialog = new AlertDialog.Builder(this)
+                .setMessage(getString(R.string.leave_message, site))
+                .setNegativeButton(R.string.leave_stay, null)
+                .setPositiveButton(R.string.leave_once, (d, w) -> allow[0] = true)
+                .setNeutralButton(R.string.leave_always, (d, w) -> {
+                    allow[0] = true;
+                    config.allowSite(site);
+                })
+                .setOnDismissListener(d -> {
+                    (allow[0] ? allowed : denied).add(site);
+                    result.complete(allow[0] ? AllowOrDeny.ALLOW : AllowOrDeny.DENY);
+                })
+                .show();
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
+        return result;
+    }
+
+    private final class Content implements GeckoSession.ContentDelegate {
+        @Override
+        public void onFullScreen(GeckoSession s, boolean value) { fullscreen = value; }
+
+        @Override
+        public void onTitleChange(GeckoSession s, String title) {
+            if (BuildConfig.DEBUG) Log.i(TAG, "title " + title);
+        }
+
+        @Override
+        public void onCrash(GeckoSession s) { recover(); }
+
+        @Override
+        public void onKill(GeckoSession s) { recover(); }
+
+        private void recover() {
+            Log.w(TAG, "content process gone, reopening");
+            media = null;
+            setPlaying(false);
+            fullscreen = canGoBack = false;
+            session.open(App.runtime(MainActivity.this));
+            openHome();
+        }
+    }
+
+    /** Videos dürfen starten und Kopierschutz nutzen, alles andere wird abgelehnt. */
+    private static final class Permissions implements GeckoSession.PermissionDelegate {
+        @Override
+        public GeckoResult<Integer> onContentPermissionRequest(
+                GeckoSession s, ContentPermission p) {
+            switch (p.permission) {
+                case PERMISSION_AUTOPLAY_AUDIBLE:
+                case PERMISSION_AUTOPLAY_INAUDIBLE:
+                case PERMISSION_MEDIA_KEY_SYSTEM_ACCESS:
+                case PERMISSION_PERSISTENT_STORAGE:
+                    return GeckoResult.fromValue(ContentPermission.VALUE_ALLOW);
+                default:
+                    return GeckoResult.fromValue(ContentPermission.VALUE_DENY);
+            }
+        }
+    }
+
+    private final class Media implements MediaSession.Delegate {
+        @Override
+        public void onActivated(GeckoSession s, MediaSession m) { media = m; }
+
+        @Override
+        public void onDeactivated(GeckoSession s, MediaSession m) {
+            media = null;
+            mediaFeatures = 0;
+            setPlaying(false);
+        }
+
+        @Override
+        public void onFeatures(GeckoSession s, MediaSession m, long f) { mediaFeatures = f; }
+
+        @Override
+        public void onPlay(GeckoSession s, MediaSession m) { setPlaying(true); }
+
+        @Override
+        public void onPause(GeckoSession s, MediaSession m) { setPlaying(false); }
+
+        @Override
+        public void onStop(GeckoSession s, MediaSession m) { setPlaying(false); }
+    }
+
+    private void setPlaying(boolean value) {
+        playing = value;
+        if (value) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    // ---- Fernbedienung ----
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        boolean pressed = e.getAction() == KeyEvent.ACTION_DOWN;
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_BACK:
+            case KeyEvent.KEYCODE_BUTTON_B:
+                if (pressed && e.getRepeatCount() == 0) backLongPressed = false;
+                if (pressed && e.isLongPress()) {
+                    backLongPressed = true;
+                    showMenu();
+                } else if (!pressed && !backLongPressed && !e.isCanceled()) {
+                    back();
+                }
+                return true;
+            case KeyEvent.KEYCODE_MENU:
+                if (!pressed) showMenu();
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (media == null) break;
+                if (pressed && e.getRepeatCount() == 0) {
+                    if (playing) media.pause(); else media.play();
+                }
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                return seek(e, MediaSession.Feature.SEEK_FORWARD, KeyEvent.KEYCODE_DPAD_RIGHT);
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+                return seek(e, MediaSession.Feature.SEEK_BACKWARD, KeyEvent.KEYCODE_DPAD_LEFT);
+            default:
+                if (blockerReady && cursor.handleKey(e)) return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    /** Spult über die Website. Kennt sie das nicht, hilft meist die Pfeiltaste des Players. */
+    private boolean seek(KeyEvent e, long feature, int fallbackKey) {
+        boolean pressed = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (media != null && (mediaFeatures & feature) != 0) {
+            if (pressed && feature == MediaSession.Feature.SEEK_FORWARD) media.seekForward();
+            else if (pressed) media.seekBackward();
+        } else if (pressed) {
+            view.onKeyDown(fallbackKey, new KeyEvent(KeyEvent.ACTION_DOWN, fallbackKey));
+        } else {
+            view.onKeyUp(fallbackKey, new KeyEvent(KeyEvent.ACTION_UP, fallbackKey));
+        }
+        return true;
+    }
+
+    private void back() {
+        if (fullscreen) session.exitFullScreen();
+        else if (canGoBack) session.goBack();
+        else showMenu();
+    }
+
+    private void showMenu() {
+        if (dialog != null && dialog.isShowing()) return;
+        cursor.release();
+        CharSequence[] items = {
+                getText(R.string.menu_home), getText(R.string.menu_reload), getText(R.string.menu_blocker),
+                getText(R.string.settings), getText(R.string.menu_update), getText(R.string.menu_exit)};
+        dialog = new AlertDialog.Builder(this).setItems(items, (d, which) -> {
+            switch (which) {
+                case 0: openHome(); break;
+                case 1: session.reload(); break;
+                case 2:
+                    if (blocker.optionsPage() != null) session.loadUri(blocker.optionsPage());
+                    break;
+                case 3: startActivity(new Intent(this, SetupActivity.class)); break;
+                case 4: updater.checkNow(); break;
+                default: finish();
+            }
+        }).show();
+    }
+
+    private void showError(int message, Runnable retry) {
+        if (dialog != null && dialog.isShowing()) return;
+        dialog = new AlertDialog.Builder(this)
+                .setMessage(message)
+                .setCancelable(false)
+                .setPositiveButton(R.string.retry, (d, w) -> retry.run())
+                .setNeutralButton(R.string.settings, (d, w) -> {
+                    onReturn = retry;
+                    startActivity(new Intent(this, SetupActivity.class));
+                })
+                .setNegativeButton(R.string.menu_exit, (d, w) -> finish())
+                .show();
+    }
+
+    private void toast(int message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
+}

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TV Web</string>
+    <!-- Optional: feste Startseite. Leer = die App fragt beim ersten Start danach. -->
+    <string name="default_url" translatable="false"></string>
+
+    <string name="setup_title">Welche Website soll sich öffnen?</string>
+    <string name="setup_hint">beispiel.de</string>
+    <string name="setup_desktop">Desktop-Ansicht der Website</string>
+    <string name="setup_guard">Vor dem Wechsel auf fremde Websites fragen</string>
+    <string name="setup_save">Speichern und öffnen</string>
+    <string name="setup_invalid">Das ist keine gültige Adresse.</string>
+
+    <string name="blocker_loading">Werbeblocker wird eingerichtet …</string>
+    <string name="blocker_failed">Der Werbeblocker konnte nicht geladen werden. Prüfe die Internetverbindung.</string>
+    <string name="load_failed">Die Seite ist nicht erreichbar.</string>
+    <string name="retry">Erneut versuchen</string>
+    <string name="settings">Einstellungen</string>
+
+    <string name="menu_home">Startseite</string>
+    <string name="menu_reload">Neu laden</string>
+    <string name="menu_blocker">Werbeblocker-Einstellungen</string>
+    <string name="menu_update">Nach Updates suchen</string>
+    <string name="menu_exit">Beenden</string>
+
+    <string name="popup_blocked">Pop-up blockiert</string>
+    <string name="leave_blocked">Wechsel zu einer fremden Seite blockiert</string>
+    <string name="leave_message">Die Seite möchte zu %1$s wechseln.</string>
+    <string name="leave_stay">Hier bleiben</string>
+    <string name="leave_once">Einmal öffnen</string>
+    <string name="leave_always">Immer erlauben</string>
+
+    <string name="update_available">Eine neue Version ist verfügbar.</string>
+    <string name="update_install">Installieren</string>
+    <string name="update_later">Später</string>
+    <string name="update_none">Die App ist aktuell.</string>
+    <string name="update_failed">Update fehlgeschlagen.</string>
+    <string name="update_loading">Update wird geladen …</string>
+    <string name="update_permission">Erlaube TV Web einmalig, Apps zu installieren, und starte das Update danach erneut.</string>
+
+    <string name="ok">OK</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="username">Benutzername</string>
+    <string name="password">Passwort</string>
+</resources>

@@ -1,0 +1,73 @@
+name: Release
+
+# Jede Änderung am Code und einmal im Monat die neueste Browser-Engine:
+# bauen, auf einem virtuellen Android TV testen, veröffentlichen.
+# Schlägt etwas fehl, erscheint keine neue Version und GitHub schickt eine E-Mail.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'assets/**']
+  schedule:
+    - cron: '17 4 3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Werkzeuge vorbereiten
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "CODE=$(date -u +%y%j%H%M)" >> "$GITHUB_ENV"
+          sudo chmod 666 /dev/kvm
+
+      - name: Neueste Browser-Engine eintragen
+        if: github.event_name != 'push'
+        run: bash scripts/update-engine.sh
+
+      - name: Test-Version bauen
+        run: bash gradlew testDebugUnitTest assembleDebug -Pabi=x86_64 --console=plain
+
+      - name: Auf Android TV testen
+        run: bash scripts/smoke-test.sh
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke
+          path: build/smoke
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: App für die Shield bauen
+        env:
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          SIGNING_STORE: ${{ runner.temp }}/release.p12
+        run: |
+          base64 -d <<< "$SIGNING_KEYSTORE" > "$SIGNING_STORE"
+          bash gradlew assembleRelease "-PappVersionCode=$CODE" --console=plain
+          rm "$SIGNING_STORE"
+          cp app/build/outputs/apk/release/app-release.apk tv-web.apk
+
+      - name: Veröffentlichen
+        run: |
+          engine=$(grep -oP '^geckoviewVersion=\K.*' gradle.properties)
+          if ! git diff --quiet gradle.properties; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "GeckoView $engine" gradle.properties
+            git push
+          fi
+          gh release create "v$CODE" tv-web.apk --target "$(git rev-parse HEAD)" \
+            --title "Version ${engine%%.*}.$CODE" --notes "Browser-Engine: GeckoView $engine"
