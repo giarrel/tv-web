@@ -10,33 +10,24 @@
 <button id="b">Testseite</button>
 <script>
   // Wird von scripts/smoke-test.sh ausgewertet: Das Ergebnis steht im Seitentitel.
+  const show = text => { document.title = b.textContent = `SMOKE ${text}` }
   const reach = url => fetch(url, { mode: 'no-cors', cache: 'no-store' }).then(() => 1, () => 0)
   const ads = [
-    'https://securepubads.g.doubleclick.net/tag/js/gpt.js',
     'https://static.criteo.net/js/ld/ld.js',
     'https://cdn.taboola.com/libtrc/loader.js',
+    'https://widgets.outbrain.com/outbrain.js',
   ]
-  // Zwei Durchgänge: sofort beim Laden und 10 Sekunden später. Je Adresse 1 = durchgekommen.
-  const round = async name => {
-    const [control, ...hits] = await Promise.all(['https://example.com/', ...ads].map(reach))
-    document.title = b.textContent = `SMOKE ${name} control=${control} ads=${hits.join('')}`
-  }
-  const gpt = () => new Promise(done => {
+  // Googles Werbeskript ersetzt uBlock Origin durch eine Attrappe. Nur das Original kennt seine Version.
+  const google = () => new Promise(done => {
     const el = document.createElement('script')
-    el.src = ads[0]
-    el.onerror = () => done('blocked')
-    el.onload = () => setTimeout(() => done(window.googletag?.getVersion?.() ? 'REAL' : 'stub'), 1500)
+    el.src = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js'
+    el.onerror = () => done(0)
+    el.onload = () => setTimeout(() => done(window.googletag?.getVersion?.() ? 1 : 0), 1500)
     document.head.append(el)
   })
-  gpt().then(async r => {
-    const probe = await fetch(ads[0]).then(async x => x.status + '/' + x.type + '/' + (await x.text()).length, e => 'error')
-    document.title = `SMOKE gpt=${r} probe=${probe}`
-  })
-  round('first')
-  setTimeout(() => round('second'), 10000)
-  b.onclick = () => {
-    const w = window.open('https://example.org/')
-    document.title = b.textContent = `SMOKE click popup=${w ? 'open' : 'blocked'}`
-  }
+  // Je Adresse: 1 = durchgekommen, 0 = geblockt. Die erste ist eine normale Seite.
+  Promise.all([reach('https://example.com/'), google(), ...ads.map(reach)])
+    .then(([control, ...hits]) => show(`control=${control} ads=${hits.join('')}`))
+  b.onclick = () => show(`click popup=${window.open('https://example.org/') ? 'open' : 'blocked'}`)
 </script>
 </html>
