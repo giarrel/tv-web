@@ -78,12 +78,14 @@ sleep 2
 adb exec-out screencap -p > build/smoke/menu.png
 wait_for 'menu open' 1
 
-# 5. Stürzt der Seitenprozess ab, lädt die App die Seite neu.
-adb logcat -c
+# 5. Enden alle Seitenprozesse, auch der des Blockers, kommt die Seite zurück, weiter ohne Werbung.
 adb shell input keyevent KEYCODE_BACK
-tabs=$(adb shell ps -A -o PID,NAME | tr -d '\r' | awk -v app="$APP:tab" 'index($2, app) == 1 { print $1 }')
-[ -n "$tabs" ]
-adb shell run-as "$APP" kill -9 $tabs
+adb root
+timeout 60 adb wait-for-device
+adb logcat -c
+tabs=$(adb shell ps -A -o PID,NAME | tr -d '\r' | grep -F "$APP:" | grep -i tab | awk '{ print $1 }')
+[ -n "$tabs" ] || { echo "Kein Seitenprozess gefunden"; adb shell ps -A -o PID,NAME | grep tvweb; exit 1; }
+adb shell kill -9 $tabs
 wait_for 'content process gone' 30
 wait_for 'SMOKE control=1 ads=0000' 60
 sleep 2
