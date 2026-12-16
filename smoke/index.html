@@ -21,6 +21,17 @@
     const [control, ...hits] = await Promise.all(['https://example.com/', ...ads].map(reach))
     document.title = b.textContent = `SMOKE ${name} control=${control} ads=${hits.join('')}`
   }
+  const gpt = () => new Promise(done => {
+    const el = document.createElement('script')
+    el.src = ads[0]
+    el.onerror = () => done('blocked')
+    el.onload = () => setTimeout(() => done(window.googletag?.getVersion?.() ? 'REAL' : 'stub'), 1500)
+    document.head.append(el)
+  })
+  gpt().then(async r => {
+    const probe = await fetch(ads[0]).then(async x => x.status + '/' + x.type + '/' + (await x.text()).length, e => 'error')
+    document.title = `SMOKE gpt=${r} probe=${probe}`
+  })
   round('first')
   setTimeout(() => round('second'), 10000)
   b.onclick = () => {
