@@ -8,7 +8,8 @@ cd "$(dirname "$0")/.."
 IMAGE='system-images;android-36;android-tv;x86_64'
 APP=io.github.giarrel.tvweb.debug
 PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-mkdir -p build/smoke
+export ANDROID_AVD_HOME="$PWD/build/avd"
+mkdir -p build/smoke "$ANDROID_AVD_HOME"
 
 # Ohne Blocker müssen die Werbeadressen erreichbar sein, sonst sagt der Test nichts aus.
 for url in $(grep -oE "https://[^']+\.js" smoke/index.html); do
@@ -22,9 +23,10 @@ emulator -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshade
 python3 -m http.server 8000 --directory smoke > /dev/null 2>&1 &
 
 finish() {
-    adb exec-out screencap -p > build/smoke/end.png || true
-    adb logcat -d > build/smoke/logcat.txt || true
-    adb emu kill > /dev/null 2>&1 || true
+    timeout 20 adb exec-out screencap -p > build/smoke/end.png || true
+    timeout 20 adb logcat -d > build/smoke/logcat.txt || true
+    timeout 20 adb emu kill > /dev/null 2>&1 || true
+    kill %1 2> /dev/null || true
     kill %2 2> /dev/null || true
 }
 trap finish EXIT
