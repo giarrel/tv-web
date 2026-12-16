@@ -16,10 +16,13 @@
     'https://static.criteo.net/js/ld/ld.js',
     'https://cdn.taboola.com/libtrc/loader.js',
   ]
-  Promise.all([reach('https://example.com/'), ...ads.map(reach)]).then(([control, ...hit]) => {
-    const n = hit.reduce((a, b) => a + b, 0)
-    document.title = b.textContent = `SMOKE control=${control} ads=${n}`
-  })
+  // Zwei Durchgänge: sofort beim Laden und 10 Sekunden später. Je Adresse 1 = durchgekommen.
+  const round = async name => {
+    const [control, ...hits] = await Promise.all(['https://example.com/', ...ads].map(reach))
+    document.title = b.textContent = `SMOKE ${name} control=${control} ads=${hits.join('')}`
+  }
+  round('first')
+  setTimeout(() => round('second'), 10000)
   b.onclick = () => {
     const w = window.open('https://example.org/')
     document.title = b.textContent = `SMOKE click popup=${w ? 'open' : 'blocked'}`

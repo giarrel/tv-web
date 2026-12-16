@@ -57,7 +57,9 @@ adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*SetupActivity
 adb shell am force-stop "$APP"
 adb logcat -c
 adb shell am start -W -n "$APP/io.github.giarrel.tvweb.MainActivity" -d http://10.0.2.2:8000/
-wait_for 'SMOKE control=1 ads=0' 90
+wait_for 'SMOKE second' 90
+wait_for 'SMOKE first control=1 ads=000' 1
+wait_for 'SMOKE second control=1 ads=000' 1
 adb exec-out screencap -p > build/smoke/page.png
 
 # 3. Die OK-Taste klickt an der Zeigerposition, das Pop-up bleibt zu.
