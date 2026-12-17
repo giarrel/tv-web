@@ -48,6 +48,8 @@ public class MainActivity extends Activity {
     private String home;
     private boolean started, blockerReady, canGoBack, fullscreen, playing, landing, backPressed;
     private long lastCrash;
+    /** Im Hintergrund beendet. onStart öffnet die Sitzung wieder. */
+    private boolean sessionLost;
     private final Runnable backHeld = () -> {
         backPressed = false;
         showMenu();
@@ -94,6 +96,7 @@ public class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         started = true;
+        if (sessionLost) reopenSession();
         session.setActive(true);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
@@ -141,7 +144,7 @@ public class MainActivity extends Activity {
             if (isDestroyed()) return;
             blockerReady = true;
             status.setVisibility(View.GONE);
-            openHomeIfChanged();
+            if (!sessionLost) openHomeIfChanged();
             updater.checkDaily();
         }, error -> {
             Log.e(TAG, "blocker failed", error);
@@ -203,6 +206,14 @@ public class MainActivity extends Activity {
                 if (success) landing = false;
             }
         });
+        session.open(App.runtime(this));
+        view.setSession(session);
+    }
+
+    private void reopenSession() {
+        sessionLost = false;
+        // Neu verbinden, sonst bekommt die Sitzung keine Zeichenfläche und bleibt schwarz.
+        view.releaseSession();
         session.open(App.runtime(this));
         view.setSession(session);
     }
@@ -292,22 +303,25 @@ public class MainActivity extends Activity {
 
         private void recover() {
             if (isDestroyed()) return;
-            Log.w(TAG, "content process gone, reopening");
             media = null;
             mediaFeatures = 0;
             setPlaying(false);
             fullscreen = canGoBack = false;
-            // Neu verbinden, sonst bekommt die Sitzung keine Zeichenfläche und bleibt schwarz.
-            view.releaseSession();
-            session.open(App.runtime(MainActivity.this));
-            view.setSession(session);
-            session.setActive(started);
+            home = null;
+            if (!started) {
+                // Android braucht den Speicher. Sofort neu zu öffnen, würde nur das nächste Beenden auslösen.
+                Log.w(TAG, "content process gone in background");
+                sessionLost = true;
+                return;
+            }
+            Log.w(TAG, "content process gone, reopening");
+            reopenSession();
+            session.setActive(true);
 
             long now = SystemClock.elapsedRealtime();
             boolean again = lastCrash != 0 && now - lastCrash < 15000;
             lastCrash = now;
-            home = null;
-            if (!started || !blockerReady) return; // onStart oder startBlocker öffnet die Seite.
+            if (!blockerReady) return; // startBlocker öffnet die Seite.
             if (again) showError(R.string.load_failed, MainActivity.this::openHome);
             else openHome();
         }

@@ -87,4 +87,19 @@ wait_for 'content process gone' 30
 wait_for 'SMOKE control=1 ads=0000' 60
 sleep 2
 adb exec-out screencap -p > build/smoke/recovered.png
+
+# 6. Im Hintergrund bleibt die Seite beendet und kommt erst beim Zurückkehren wieder.
+adb shell input keyevent KEYCODE_HOME
+sleep 5
+adb logcat -c
+tabs=$(adb shell ps -A -o PID,NAME | tr -d '\r' | grep -F "$APP:" | grep -i tab | awk '{ print $1 }')
+adb shell run-as "$APP" kill -9 $tabs
+wait_for 'content process gone in background' 30
+sleep 5
+log=$(adb logcat -d -s TvWeb)
+if grep -F 'reopening' <<< "$log"; then echo "Im Hintergrund neu geöffnet"; exit 1; fi
+adb shell am start -W -n "$APP/io.github.giarrel.tvweb.MainActivity" -d http://10.0.2.2:8000/
+wait_for 'SMOKE control=1 ads=0000' 60
+sleep 2
+adb exec-out screencap -p > build/smoke/returned.png
 echo "Alles in Ordnung."
