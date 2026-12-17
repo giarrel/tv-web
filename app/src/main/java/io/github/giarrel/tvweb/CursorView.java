@@ -14,7 +14,7 @@ import android.view.View;
 /** Mauszeiger für das Steuerkreuz. Am Bildschirmrand scrollt die Seite. */
 final class CursorView extends View implements Choreographer.FrameCallback {
     private static final long HIDE_AFTER_MS = 4000;
-    private static final float START_SPEED = 220, MAX_SPEED = 1100, ACCELERATION = 1100; // dp/s
+    private static final float START_SPEED = 350, MAX_SPEED = 1600, ACCELERATION = 2200; // dp/s
 
     private final View target;
     private final float dp = getResources().getDisplayMetrics().density;
@@ -72,6 +72,8 @@ final class CursorView extends View implements Choreographer.FrameCallback {
     void release() {
         left = right = up = down = false;
         if (pressedAt != 0) touch(MotionEvent.ACTION_CANCEL);
+        removeCallbacks(hide);
+        setAlpha(0);
     }
 
     @Override

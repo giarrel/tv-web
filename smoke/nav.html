@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>NAV</title>
+<style>
+  body { margin: 0; background: #203040; color: #fff; font: 20px sans-serif }
+  nav, .row { display: flex; gap: 16px; padding: 16px }
+  .row { overflow-x: auto; scrollbar-width: none }
+  a { color: #fff }
+  .card { flex: 0 0 220px; height: 130px; background: #456; display: grid; place-items: center; cursor: pointer }
+  iframe { width: 600px; height: 260px; margin: 16px; border: 0; background: #135 }
+</style>
+<!-- Prüft assets/remote: Jede Auswahl landet mit ihrem Namen im Seitentitel. -->
+<nav><a id="n1" href="#n1">Filme</a><a id="n2" href="#n2">Serien</a><input id="q" placeholder="Suche"></nav>
+<div class="row" id="r1"></div>
+<div class="row" id="r2"></div>
+<iframe id="f"></iframe>
+<div class="row"><button id="end">Ende</button></div>
+<script>
+  const log = []
+  const say = text => { log.push(text); document.title = `NAV ${log.length} ${text}` }
+  for (const [row, tag] of [[r1, 'a'], [r2, 'div']]) {
+    for (let i = 1; i <= 12; i++) {
+      const el = document.createElement(tag)
+      el.id = `${row.id}c${i}`
+      el.className = 'card'
+      el.textContent = el.id
+      if (tag === 'a') el.href = `#${el.id}`
+      row.append(el)
+    }
+  }
+  f.srcdoc = `<body style="margin:20px"><button id=p1 onclick="parent.postMessage('p1','*')">p1</button> `
+    + `<button id=p2 onclick="parent.postMessage('p2','*')">p2</button>`
+    + `<script>onmouseover=e=>parent.postMessage('over '+e.target.id,'*')<\/script>`
+  onmessage = e => { if (typeof e.data === 'string') say(e.data.includes(' ') ? e.data : `click ${e.data}`) }
+  addEventListener('mouseover', e => say(`over ${e.target.id || e.target.localName}`))
+  addEventListener('click', e => { e.preventDefault(); say(`click ${e.target.id} ${e.isTrusted}`) })
+  q.onfocus = () => say('focus q')
+  // Ein Hinweis wie von Cookie-Bannern: verdeckt die Seite und steckt in einem geschlossenen Shadow DOM.
+  end.addEventListener('click', () => {
+    const host = document.createElement('div')
+    const root = host.attachShadow({ mode: 'closed' })
+    root.innerHTML = '<div style="position:fixed;inset:0;background:#000a"><button style="margin:200px">Akzeptieren</button></div>'
+    root.querySelector('button').onclick = e => { e.stopPropagation(); host.remove(); say('click accept') }
+    document.body.append(host)
+  })
+</script>
+</html>

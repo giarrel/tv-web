@@ -18,6 +18,9 @@ final class Config {
 
     String url() { return prefs.getString("url", defaultUrl); }
     boolean desktop() { return prefs.getBoolean("desktop", true); }
+    /** Mauszeiger statt Sprung von Link zu Link. */
+    boolean cursor() { return prefs.getBoolean("cursor", false); }
+    void setCursor(boolean value) { prefs.edit().putBoolean("cursor", value).apply(); }
     boolean guard() { return prefs.getBoolean("guard", true); }
 
     void save(String url, boolean desktop, boolean guard) {

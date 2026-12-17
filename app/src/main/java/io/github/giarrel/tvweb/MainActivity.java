@@ -25,6 +25,7 @@ import org.mozilla.geckoview.MediaSession;
 import org.mozilla.geckoview.WebRequestError;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -47,6 +48,8 @@ public class MainActivity extends Activity {
 
     private String home;
     private boolean started, blockerReady, canGoBack, fullscreen, playing, landing, backPressed;
+    /** Ob die Seite auf die Pfeiltasten hört. Einstellungsseiten von Erweiterungen tun das nicht. */
+    private boolean remoteReady, webPage;
     private long lastCrash;
     /** Im Hintergrund beendet. onStart öffnet die Sitzung wieder. */
     private boolean sessionLost;
@@ -83,7 +86,11 @@ public class MainActivity extends Activity {
 
         blocker = new Blocker(App.runtime(this).getWebExtensionController(), config);
         openSession();
-        startBlocker();
+        status.setVisibility(View.VISIBLE);
+        blocker.ensureRemote(ok -> {
+            remoteReady = ok;
+            if (!isDestroyed()) startBlocker();
+        });
     }
 
     @Override
@@ -219,6 +226,13 @@ public class MainActivity extends Activity {
     }
 
     private final class Navigation implements GeckoSession.NavigationDelegate {
+        @Override
+        public void onLocationChange(GeckoSession s, String url,
+                List<GeckoSession.PermissionDelegate.ContentPermission> permissions, Boolean gesture) {
+            webPage = url != null && url.startsWith("http");
+            if (!useCursor()) cursor.release();
+        }
+
         @Override
         public void onCanGoBack(GeckoSession s, boolean value) { canGoBack = value; }
 
@@ -404,25 +418,43 @@ public class MainActivity extends Activity {
                 }
                 return true;
             case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
-                return seek(e, MediaSession.Feature.SEEK_FORWARD, KeyEvent.KEYCODE_DPAD_RIGHT);
+                return seek(e, MediaSession.Feature.SEEK_FORWARD);
             case KeyEvent.KEYCODE_MEDIA_REWIND:
-                return seek(e, MediaSession.Feature.SEEK_BACKWARD, KeyEvent.KEYCODE_DPAD_LEFT);
+                return seek(e, MediaSession.Feature.SEEK_BACKWARD);
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_BUTTON_A:
+                if (!blockerReady) break;
+                return useCursor() ? cursor.handleKey(e) : toPage(e, KeyEvent.KEYCODE_ENTER);
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if (!blockerReady) break;
+                return useCursor() ? cursor.handleKey(e) : toPage(e, e.getKeyCode());
             default:
-                if (blockerReady && cursor.handleKey(e)) return true;
         }
         return super.dispatchKeyEvent(e);
     }
 
-    /** Spult über die Website. Kennt sie das nicht, hilft meist die Pfeiltaste des Players. */
-    private boolean seek(KeyEvent e, long feature, int fallbackKey) {
+    private boolean useCursor() { return config.cursor() || !remoteReady || !webPage; }
+
+    /** Gibt die Taste direkt an die Seite. Dort wertet assets/remote sie aus. */
+    private boolean toPage(KeyEvent e, int code) {
+        if (BuildConfig.DEBUG) Log.i(TAG, "key " + KeyEvent.keyCodeToString(code) + " " + e.getAction());
+        KeyEvent key = new KeyEvent(e.getDownTime(), e.getEventTime(), e.getAction(), code, e.getRepeatCount());
+        if (e.getAction() == KeyEvent.ACTION_DOWN) view.onKeyDown(code, key);
+        else view.onKeyUp(code, key);
+        return true;
+    }
+
+    /** Spult über die Website. Kennt sie das nicht, übernimmt assets/remote. */
+    private boolean seek(KeyEvent e, long feature) {
         boolean pressed = e.getAction() == KeyEvent.ACTION_DOWN;
         if (media != null && (mediaFeatures & feature) != 0) {
             if (pressed && feature == MediaSession.Feature.SEEK_FORWARD) media.seekForward();
             else if (pressed) media.seekBackward();
-        } else if (pressed) {
-            view.onKeyDown(fallbackKey, new KeyEvent(KeyEvent.ACTION_DOWN, fallbackKey));
         } else {
-            view.onKeyUp(fallbackKey, new KeyEvent(KeyEvent.ACTION_UP, fallbackKey));
+            return toPage(e, e.getKeyCode());
         }
         return true;
     }
@@ -445,18 +477,24 @@ public class MainActivity extends Activity {
             return;
         }
         CharSequence[] items = {
-                getText(R.string.menu_home), getText(R.string.menu_reload), getText(R.string.menu_blocker),
+                getText(R.string.menu_home), getText(R.string.menu_reload),
+                getText(config.cursor() ? R.string.menu_cursor_off : R.string.menu_cursor_on),
+                getText(R.string.menu_blocker),
                 getText(R.string.settings), getText(R.string.menu_update), getText(R.string.menu_exit)};
         dialog = new AlertDialog.Builder(this).setItems(items, (d, which) -> {
             switch (which) {
                 case 0: openHome(); break;
                 case 1: session.reload(); break;
                 case 2:
+                    config.setCursor(!config.cursor());
+                    cursor.release();
+                    break;
+                case 3:
                     String page = blocker.optionsPage();
                     if (page != null && !page.isEmpty()) session.loadUri(page);
                     break;
-                case 3: startActivity(new Intent(this, SetupActivity.class)); break;
-                case 4: updater.checkNow(); break;
+                case 4: startActivity(new Intent(this, SetupActivity.class)); break;
+                case 5: updater.checkNow(); break;
                 default: finish();
             }
         }).show();

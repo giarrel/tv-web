@@ -16,6 +16,8 @@ import java.util.function.Consumer;
  */
 final class Blocker {
     private static final String ID = "uBlock0@raymondhill.net";
+    private static final String REMOTE_ID = "remote@tvweb.giarrel.github.io";
+    private static final String REMOTE = "resource://android/assets/remote/";
     private static final String XPI =
             "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi";
 
@@ -51,6 +53,19 @@ final class Blocker {
         controller.setExtensionProcessDelegate(new WebExtensionController.ExtensionProcessDelegate() {
             @Override
             public void onDisabledProcessSpawning() { controller.enableExtensionProcessSpawning(); }
+        });
+    }
+
+    /** Richtet die Steuerung per Fernbedienung ein (assets/remote). Ohne sie bleibt der Mauszeiger. */
+    void ensureRemote(Consumer<Boolean> done) {
+        // Nach einem App-Update neu einlesen, sonst bliebe die alte Fassung im Zwischenspeicher.
+        boolean fresh = BuildConfig.DEBUG || config.time("remoteVersion") != BuildConfig.VERSION_CODE;
+        (fresh ? controller.installBuiltIn(REMOTE) : controller.ensureBuiltIn(REMOTE, REMOTE_ID)).accept(e -> {
+            config.setTime("remoteVersion", BuildConfig.VERSION_CODE);
+            done.accept(true);
+        }, t -> {
+            Log.e(MainActivity.TAG, "remote failed", t);
+            done.accept(false);
         });
     }
 

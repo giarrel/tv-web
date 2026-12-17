@@ -66,7 +66,7 @@ adb shell am start -W -n "$APP/io.github.giarrel.tvweb.MainActivity" -d http://1
 wait_for 'SMOKE control=1 ads=0000' 90
 adb exec-out screencap -p > build/smoke/page.png
 
-# 3. Die OK-Taste klickt an der Zeigerposition, das Pop-up bleibt zu.
+# 3. Die Pfeiltaste wählt den Knopf aus, OK klickt ihn, das Pop-up bleibt zu.
 adb shell input keyevent KEYCODE_DPAD_RIGHT
 adb shell input keyevent KEYCODE_DPAD_CENTER
 wait_for 'SMOKE click popup=blocked' 20
@@ -102,4 +102,50 @@ adb shell am start -W -n "$APP/io.github.giarrel.tvweb.MainActivity" -d http://1
 wait_for 'SMOKE control=1 ads=0000' 60
 sleep 2
 adb exec-out screencap -p > build/smoke/returned.png
+
+# 7. Mit den Pfeiltasten von Link zu Link, ins Textfeld, in einen fremden Rahmen und wieder heraus.
+press() { for key in "$@"; do adb shell input keyevent "KEYCODE_$key"; sleep 1; done; }
+adb shell am force-stop "$APP"
+adb logcat -c
+adb shell am start -W -n "$APP/io.github.giarrel.tvweb.MainActivity" -d http://10.0.2.2:8000/nav.html
+wait_for 'title NAV' 90
+sleep 3
+press DPAD_DOWN
+wait_for 'over n1' 10
+press DPAD_RIGHT DPAD_RIGHT
+wait_for 'over q' 10
+adb exec-out screencap -p > build/smoke/nav.png
+press DPAD_CENTER
+wait_for 'focus q' 10
+sleep 2
+input=$(adb shell dumpsys input_method)
+grep -q 'mInputShown=true' <<< "$input"
+press BACK DPAD_DOWN
+wait_for 'over r1c1' 10
+press DPAD_CENTER
+wait_for 'click r1c1 true' 10
+press DPAD_DOWN DPAD_CENTER
+wait_for 'click r2c1' 10
+press DPAD_DOWN DPAD_CENTER
+wait_for 'click p' 10
+press DPAD_DOWN
+wait_for 'over end' 10
+adb exec-out screencap -p > build/smoke/nav-end.png
+# Ein Hinweis verdeckt die Seite: Nur sein Knopf ist erreichbar, danach geht es auf der Seite weiter.
+press DPAD_CENTER
+wait_for 'click end true' 10
+press DPAD_DOWN
+adb exec-out screencap -p > build/smoke/nav-cover.png
+press DPAD_CENTER
+wait_for 'click accept' 10
+
+# 8. Mit eingeschaltetem Mauszeiger klickt OK an der Zeigerposition.
+adb shell am force-stop "$APP"
+echo '<map><boolean name="cursor" value="true" /></map>' | adb shell "run-as $APP tee shared_prefs/config.xml"
+adb logcat -c
+adb shell am start -W -n "$APP/io.github.giarrel.tvweb.MainActivity" -d http://10.0.2.2:8000/
+wait_for 'SMOKE control=1 ads=0000' 90
+press DPAD_RIGHT DPAD_CENTER
+wait_for 'SMOKE click popup=blocked' 20
+adb exec-out screencap -p > build/smoke/cursor.png
 echo "Alles in Ordnung."

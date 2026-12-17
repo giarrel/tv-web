@@ -16,6 +16,10 @@ public class App extends Application {
             runtime = GeckoRuntime.create(c.getApplicationContext(), new GeckoRuntimeSettings.Builder()
                     .remoteDebuggingEnabled(BuildConfig.DEBUG)
                     .globalPrivacyControlEnabled(true)
+                    // Textfelder sollen die Seite nicht vergrößern.
+                    .inputAutoZoomEnabled(false)
+                    // Ohne Warten auf ein zweites Tippen klickt der Mauszeiger sofort.
+                    .doubleTapZoomingEnabled(false)
                     // Websites aus dem Internet sollen keine Geräte im Heimnetz ansprechen.
                     .setLnaEnabled(true)
                     .setLnaBlocking(true)

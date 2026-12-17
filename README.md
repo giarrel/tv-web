@@ -24,11 +24,14 @@ Soll eine Adresse fest eingebaut sein, `default_url` in `app/src/main/res/values
 
 | Taste | Wirkung |
 |---|---|
-| Steuerkreuz | Mauszeiger, am Bildschirmrand scrollt die Seite |
-| OK | Klick |
+| Steuerkreuz | springt zum nächsten Link, Knopf oder Feld und scrollt die Seite |
+| OK | Klick, im Textfeld Bildschirmtastatur |
 | Zurück | Vollbild verlassen, dann eine Seite zurück, dann Menü |
 | Zurück gedrückt halten | Menü |
 | Play/Pause, Vor- und Zurückspulen | steuern das Video |
+
+Im Vollbild spulen links und rechts, OK hält an, hoch und runter wählen die Knöpfe des Players.
+Lässt sich etwas auf einer Seite nicht auswählen: Menü, „Mauszeiger einschalten“.
 
 ## Wartung
 
@@ -62,6 +65,7 @@ export JAVA_HOME="$(cygpath -w .toolchain/jdk/jdk-*)" ANDROID_HOME="$(cygpath -w
 |---|---|
 | `MainActivity` | Browser, Fernbedienung, Menü, Schutz vor Pop-ups und fremden Seiten |
 | `Blocker` | uBlock Origin installieren und aktualisieren |
+| `assets/remote` | Sprung von Link zu Link, läuft als Erweiterung in jeder Seite |
 | `CursorView` | Mauszeiger |
 | `Prompts` | Dialoge der Website |
 | `Updater`, `InstallReceiver` | App-Updates aus den GitHub-Releases |
